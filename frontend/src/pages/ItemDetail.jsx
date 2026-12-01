@@ -67,11 +67,13 @@ const mdComponents = {
   img({ src, alt, ...props }) {
     const ok = src && (src.startsWith('http://') || src.startsWith('https://') || src.startsWith('/'));
     if (!ok) return null;
+    // Render inline (like StackEdit / standard Markdown): small icons flow next to
+    // their text, while a standalone image still sits on its own line because
+    // Markdown wraps it in its own paragraph.
     return (
-      <span className="block my-4">
-        <img src={src} alt={alt || ''} className="max-w-full rounded-xl object-contain"
-          style={{ maxHeight: '480px', border: '1px solid rgba(255,255,255,0.07)' }} {...props} />
-      </span>
+      <img src={src} alt={alt || ''} loading="lazy"
+        className="inline-block align-middle max-w-full h-auto rounded-lg my-1 mr-1 object-contain"
+        style={{ maxHeight: '480px', border: '1px solid rgba(255,255,255,0.07)' }} {...props} />
     );
   },
   a({ href, children, ...props }) {
@@ -108,6 +110,20 @@ export default function ItemDetail() {
   const totalPages = sections.length;
   const hasPages = totalPages > 1;
   const section = sections[currentPage] || sections[0];
+
+  // Group sections for the Topics dropdown: each H1 (or intro) is a parent,
+  // and following H2 sections are nested under it. `index` is the page number.
+  const groupedSections = useMemo(() => {
+    const groups = [];
+    sections.forEach((s, i) => {
+      if (s.level === 2 && groups.length) {
+        groups[groups.length - 1].children.push({ ...s, index: i });
+      } else {
+        groups.push({ ...s, index: i, children: [] });
+      }
+    });
+    return groups;
+  }, [sections]);
 
   const scrollTop = () => {
     // scroll the nearest scrollable parent to top
@@ -310,21 +326,40 @@ export default function ItemDetail() {
             </svg>
           </button>
 
-          {/* TOC section list */}
+          {/* TOC section list — grouped: H1 parents with H2 children nested */}
           {tocOpen && (
             <div className={`border-t p-2 max-h-72 overflow-y-auto ${isDark ? 'border-dark-border' : 'border-light-border'}`}>
-              {sections.map((s, i) => (
-                <button key={i} onClick={() => goTo(i)} className={tocBtn(i === currentPage)}>
-                  <span className={`w-6 h-6 rounded-md text-[11px] font-bold flex items-center justify-center shrink-0 ${
-                    i === currentPage
-                      ? 'bg-brand text-white'
-                      : isDark ? 'bg-dark-surface2 text-dark-hint' : 'bg-light-surface2 text-light-hint'
-                  }`}>{i + 1}</span>
-                  <span className="truncate">{s.title}</span>
-                  {s.level === 2 && <span className={`ml-auto text-[10px] shrink-0 ${isDark ? 'text-dark-hint' : 'text-light-hint'}`}>##</span>}
-                  {s.level === 1 && <span className={`ml-auto text-[10px] shrink-0 ${isDark ? 'text-dark-hint' : 'text-light-hint'}`}>#</span>}
-                </button>
-              ))}
+              {groupedSections.map(group => {
+                const badge = (i, active) => `w-6 h-6 rounded-md text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                  active ? 'bg-brand text-white' : isDark ? 'bg-dark-surface2 text-dark-hint' : 'bg-light-surface2 text-light-hint'
+                }`;
+                return (
+                  <div key={group.index} className="mb-0.5">
+                    {/* Parent (H1 / intro) */}
+                    <button onClick={() => goTo(group.index)} className={tocBtn(group.index === currentPage)}>
+                      <span className={badge(group.index, group.index === currentPage)}>{group.index + 1}</span>
+                      <span className="truncate font-semibold">{group.title}</span>
+                      {group.children.length > 0 && (
+                        <span className={`ml-auto text-[10px] shrink-0 px-1.5 py-0.5 rounded-full ${isDark ? 'bg-dark-surface2 text-dark-hint' : 'bg-light-surface2 text-light-hint'}`}>
+                          {group.children.length}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Children (H2) nested under the parent */}
+                    {group.children.length > 0 && (
+                      <div className={`ml-5 pl-2 mt-0.5 mb-1 border-l ${isDark ? 'border-dark-border' : 'border-light-border'}`}>
+                        {group.children.map(child => (
+                          <button key={child.index} onClick={() => goTo(child.index)} className={tocBtn(child.index === currentPage)}>
+                            <span className={badge(child.index, child.index === currentPage)}>{child.index + 1}</span>
+                            <span className="truncate">{child.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -347,6 +382,38 @@ export default function ItemDetail() {
           <p className="opacity-40 italic">No notes yet.</p>
         )}
       </article>
+
+      {/* ── Subtopic links (shown when the current section is a Main Topic) ── */}
+      {(() => {
+        const group = groupedSections.find(g => g.index === currentPage);
+        if (!group || group.children.length === 0) return null;
+        return (
+          <div className={`mt-8 rounded-xl border p-4 ${isDark ? 'border-dark-border bg-dark-surface' : 'border-light-border bg-light-surface'}`}>
+            <div className="flex items-center gap-2 mb-3">
+              <svg className="w-4 h-4 text-brand" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7M5 5l7 7-7 7" />
+              </svg>
+              <h3 className={`text-sm font-semibold ${isDark ? 'text-dark-text' : 'text-light-text'}`}>Subtopics in “{group.title}”</h3>
+              <span className={`text-xs px-2 py-0.5 rounded-full ${isDark ? 'bg-dark-surface2 text-dark-hint' : 'bg-light-surface2 text-light-hint'}`}>{group.children.length}</span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {group.children.map(child => (
+                <button
+                  key={child.index}
+                  onClick={() => goTo(child.index)}
+                  className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg border text-left transition-all hover:-translate-y-0.5 hover:border-brand/40 ${
+                    isDark ? 'bg-dark-bg border-dark-border2 hover:bg-dark-surface2' : 'bg-white border-light-border2 hover:bg-light-surface2'
+                  }`}
+                >
+                  <span className="w-6 h-6 rounded-md bg-brand/15 text-brand text-[11px] font-bold flex items-center justify-center shrink-0">{child.index + 1}</span>
+                  <span className={`flex-1 truncate text-sm font-medium ${isDark ? 'text-dark-text' : 'text-light-text'}`}>{child.title}</span>
+                  <span className="text-xs font-semibold text-brand shrink-0 group-hover:translate-x-0.5 transition-transform">Read →</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ── Prev / Next inline buttons between sections ── */}
       {hasPages && (

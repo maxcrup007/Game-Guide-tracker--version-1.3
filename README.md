@@ -31,7 +31,7 @@ pip install -r requirements.txt
 
 ```bash
 python app.py
-```
+``` 
 
 ### 3. Open in browser
 

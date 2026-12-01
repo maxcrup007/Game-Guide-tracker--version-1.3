@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import { get, post, put, del } from '../api/client';
 import { useTheme } from '../contexts/ThemeContext';
@@ -9,10 +9,23 @@ import SearchFilter from '../components/SearchFilter';
 import ItemModal from '../components/ItemModal';
 import toast from 'react-hot-toast';
 
+const TOPIC_LOGOS = {
+  
+  'ARK Survival Ascended':  'https://i.ibb.co/jSCKZsV/ark-ascen.jpg',
+  'ELDEN RING':             'https://i.ibb.co/CKQPXHWG/elden-ring2.png',  
+  'FateGO':                 'https://i.ibb.co/8LZt2cM3/fgo.png',
+  'MineCraft':              'https://i.ibb.co/wFbL7Wzb/minecraft-logo-png-seeklogo-250244.png',
+  'Monster Hunter Wild':    'https://i.ibb.co/7twqNnCb/mhwild.jpg',
+  'Path of Exile 2':        'https://i.ibb.co/TxKQGw89/poe2.png',
+  'Red Dead Redemption 2':  'https://i.ibb.co/wFhYBMLC/Red-Dead-Redemption-2-Logo.png',
+};
+
+
+
 const ITEMS_PER_PAGE = 12;
 
 export default function Dashboard() {
-  const { selectedCategory, showFavorites } = useOutletContext();
+  const { selectedCategory, showFavorites, setSelectedCategory } = useOutletContext();
   const { theme } = useTheme();
   const { isAdmin } = useAuth();
   const isDark = theme === 'dark';
@@ -28,6 +41,32 @@ export default function Dashboard() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
+  const [allItems, setAllItems] = useState([]);
+
+  // Unfiltered item list used to build the Game Topic cards (thumbnails + counts).
+  const loadTopics = useCallback(async () => {
+    try { setAllItems(await get('/api/items')); } catch { /* ignore */ }
+  }, []);
+
+  // For each category: a representative image (first item that has one).
+  const topicImage = useMemo(() => {
+    const img = {};
+    allItems.forEach(i => {
+      if (i.image_url && !img[i.category]) img[i.category] = `/uploads/${i.image_url}`;
+    });
+    return img;
+  }, [allItems]);
+
+  const goToTopic = (name) => {
+    setSelectedCategory(name);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Horizontal scrolling for the Game Topics row (arrow buttons).
+  const topicsRef = useRef(null);
+  const scrollTopics = (dir) => {
+    topicsRef.current?.scrollBy({ left: dir * 380, behavior: 'smooth' });
+  };
 
   const loadItems = useCallback(async () => {
     const params = new URLSearchParams({ search, sort });
@@ -43,7 +82,9 @@ export default function Dashboard() {
   }, [search, sort, selectedCategory, showFavorites]);
 
   useEffect(() => {
+     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadItems();
+    loadTopics();
     get('/api/statuses').then(setStatuses).catch(() => {});
     get('/api/announcements').then(setAnnouncements).catch(() => {});
     if (!isAdmin) {
@@ -55,7 +96,7 @@ export default function Dashboard() {
         }).catch(() => setRecommended(data));
       }).catch(() => {});
     }
-  }, [loadItems, isAdmin]);
+  }, [loadItems, loadTopics, isAdmin]);
 
   // Pagination
   const totalPages = Math.ceil(items.length / ITEMS_PER_PAGE);
@@ -78,6 +119,7 @@ export default function Dashboard() {
     }
     setEditingItem(null);
     loadItems();
+    loadTopics();
     return saved;
   };
 
@@ -87,6 +129,7 @@ export default function Dashboard() {
     await del(`/api/items/${id}`);
     toast.success('Deleted');
     loadItems();
+    loadTopics();
   };
   const handleToggleFav = async (id, current) => {
     await put(`/api/items/${id}`, { favorite: !current });
@@ -105,6 +148,83 @@ export default function Dashboard() {
           </div>
         </div>
       ))}
+
+      {/* ── Game Topic cards (quick jump to a category) ── */}
+      {categories.length > 0 && (
+        <div className="mb-8">
+          <div className="w-10 h-0.5 bg-brand rounded-full mb-3" />
+          <h2 className={`font-heading text-lg font-bold mb-1 ${isDark ? 'text-dark-text' : 'text-light-text'}`}>Game Topics</h2>
+          <p className={`text-xs mb-4 ${isDark ? 'text-dark-muted' : 'text-light-muted'}`}>Jump straight to a game</p>
+
+          <div className="relative group">
+            {/* Left arrow */}
+            <button
+              onClick={() => scrollTopics(-1)}
+              aria-label="Scroll left"
+              className={`absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1 z-10 w-8 h-8 rounded-full border flex items-center justify-center shadow-md opacity-0 group-hover:opacity-100 transition-opacity ${
+                isDark ? 'bg-dark-surface border-dark-border text-dark-text hover:bg-dark-surface2' : 'bg-light-surface border-light-border text-light-text hover:bg-light-surface2'
+              }`}
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15 19l-7-7 7-7" /></svg>
+            </button>
+
+            {/* Scrollable row */}
+            <div
+              ref={topicsRef}
+              className="flex gap-3 overflow-x-auto scroll-smooth pb-2 px-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {/* All Games card */}
+              <button
+                onClick={() => goToTopic('')}
+                title="All Games"
+                aria-label="All Games"
+                className={`shrink-0 w-44 h-28 rounded-xl border overflow-hidden flex items-center justify-center bg-brand-bg transition-all hover:-translate-y-0.5 hover:shadow-md ${
+                  !selectedCategory ? 'border-brand ring-2 ring-brand/30' : 'hover:border-brand/40'
+                } ${isDark ? 'border-dark-border' : 'border-light-border'}`}
+              >
+                <img src="/favicon.svg" alt="All Games" className="w-12 h-12 object-contain" />
+              </button>
+
+              {categories.map(cat => {
+                const customLogo = TOPIC_LOGOS[cat.name];
+                const logoSrc = customLogo || topicImage[cat.name];   // custom URL first, then guide image
+                const hasImg = !!logoSrc;
+                const active = selectedCategory === cat.name;
+                return (
+                  <button
+                    key={cat.id}
+                    onClick={() => goToTopic(cat.name)}
+                    title={cat.name}
+                    aria-label={cat.name}
+                    className={`shrink-0 w-44 h-28 rounded-xl border overflow-hidden flex items-center justify-center p-3 transition-all hover:-translate-y-0.5 hover:shadow-md ${
+                      active ? 'border-brand ring-2 ring-brand/30' : 'hover:border-brand/40'
+                    } ${isDark ? 'border-dark-border' : 'border-light-border'}`}
+                    style={{ background: hasImg ? '#ffffff' : (cat.color_bg || '#E6F1FB') }}
+                  >
+                    <img
+                      src={hasImg ? logoSrc : '/favicon.svg'}
+                      alt={cat.name}
+                      className={hasImg ? 'max-w-full max-h-full object-contain' : 'w-12 h-12 object-contain'}
+                      onError={e => { e.target.src = '/favicon.svg'; e.target.className = 'w-12 h-12 object-contain'; }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right arrow */}
+            <button
+              onClick={() => scrollTopics(1)}
+              aria-label="Scroll right"
+              className={`absolute right-0 top-1/2 -translate-y-1/2 translate-x-1 z-10 w-8 h-8 rounded-full border flex items-center justify-center shadow-md opacity-0 group-hover:opacity-100 transition-opacity ${
+                isDark ? 'bg-dark-surface border-dark-border text-dark-text hover:bg-dark-surface2' : 'bg-light-surface border-light-border text-light-text hover:bg-light-surface2'
+              }`}
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 5l7 7-7 7" /></svg>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Recommended section (regular users only) ── */}
       {!isAdmin && recommended.length > 0 && (

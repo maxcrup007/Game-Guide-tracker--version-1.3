@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import { useTheme } from '../contexts/ThemeContext';
 import { uploadFile } from '../api/client';
 import MarkdownToolbar from './MarkdownToolbar';
-import ContentTypeSelector, { CONTENT_TYPES } from './ContentTypeSelector';
+import ContentTypeSelector from './ContentTypeSelector';
 
 // ── Section parser (same logic as ItemDetail) ────────────────────────────────
 function parseSections(content, contentType) {
@@ -63,6 +63,8 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
   // Pages mode state
   const [pageSections, setPageSections] = useState([]);
   const [currentSection, setCurrentSection] = useState(0);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [pageMenuOpen, setPageMenuOpen] = useState(false);
 
   // Drag / upload
   const [isDragging, setIsDragging] = useState(false);
@@ -98,9 +100,33 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
     setEditorTab('write');
     setPageSections([]);
     setCurrentSection(0);
+    setAddMenuOpen(false);
+    setPageMenuOpen(false);
   }, [item, open, categories]);
 
   if (!open) return null;
+
+  // ── Unsaved-changes guard ──
+  const isDirty = () => {
+    const curNotes = editorTab === 'pages' ? joinSections(pageSections) : notes;
+    if (!item) {
+      return !!(title || notes || curNotes.trim() || imageFile || status ||
+        (category && category !== (categories?.[0]?.name || '')));
+    }
+    return (
+      title !== (item.title || '') ||
+      category !== (item.category || '') ||
+      status !== (item.status || '') ||
+      curNotes !== (item.notes || '') ||
+      contentType !== (item.content_type || 'markdown') ||
+      !!imageFile
+    );
+  };
+
+  const requestClose = () => {
+    if (isDirty() && !confirm('Are you sure you want to exit? Unsaved changes will be lost.')) return;
+    onClose();
+  };
 
   // ── Tab switching ──
   const switchTab = (tab) => {
@@ -126,11 +152,14 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
     ));
   };
 
-  const addSection = () => {
-    const newSec = { title: 'New Section', level: 2, content: '## New Section\n\n' };
+  const addSection = (level = 2) => {
+    const hashes = level === 1 ? '#' : '##';
+    const label = level === 1 ? 'New Topic' : 'New Subtopic';
+    const newSec = { title: label, level, content: `${hashes} ${label}\n\n` };
     const idx = pageSections.length;
     setPageSections(prev => [...prev, newSec]);
     setCurrentSection(idx);
+    setAddMenuOpen(false);
     requestAnimationFrame(() => sectionTaRef.current?.focus());
   };
 
@@ -277,7 +306,7 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
   const sectionContent = pageSections[currentSection]?.content || '';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-8 pb-8 px-4 bg-black/60 backdrop-blur-sm overflow-y-auto" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-8 pb-8 px-4 bg-black/60 backdrop-blur-sm overflow-y-auto" onClick={requestClose}>
       <div
         className={`w-full max-w-[720px] rounded-xl shadow-2xl border ${isDark ? 'bg-dark-surface border-dark-border' : 'bg-white border-light-border'}`}
         onClick={e => e.stopPropagation()}
@@ -287,7 +316,7 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
           <h2 className={`font-heading text-lg font-bold ${isDark ? 'text-dark-text' : 'text-light-text'}`}>
             {item ? 'Edit Item' : 'Create New Item'}
           </h2>
-          <button onClick={onClose} className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors ${isDark ? 'text-dark-muted hover:bg-dark-surface2 hover:text-dark-text' : 'text-light-muted hover:bg-light-surface2 hover:text-light-text'}`}>
+          <button onClick={requestClose} className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors ${isDark ? 'text-dark-muted hover:bg-dark-surface2 hover:text-dark-text' : 'text-light-muted hover:bg-light-surface2 hover:text-light-text'}`}>
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
@@ -417,7 +446,7 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
                 onDragLeave={() => { dragCounterRef.current--; if (dragCounterRef.current === 0) setEditorDragging(false); }}
                 onDrop={e => handleEditorDrop(e, false)}
               >
-                {contentType === 'markdown' && (
+                {contentType !== 'json' && (
                   <MarkdownToolbar textareaRef={textareaRef} value={notes} onChange={setNotes} />
                 )}
                 <div className="relative">
@@ -425,7 +454,7 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
                     ref={textareaRef}
                     value={notes}
                     onChange={e => setNotes(e.target.value)}
-                    onKeyDown={contentType === 'markdown' ? handleKeyDown : undefined}
+                    onKeyDown={contentType !== 'json' ? handleKeyDown : undefined}
                     placeholder={
                       contentType === 'markdown' ? 'Write Markdown here…  Tip: Use ## Heading to create separate pages'
                       : contentType === 'html' ? '<h1>Title</h1>\n<p>Your HTML content...</p>'
@@ -501,36 +530,106 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
                       Pages — {pageSections.length} section{pageSections.length !== 1 ? 's' : ''}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={addSection}
-                    className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-md bg-brand/15 text-brand hover:bg-brand/25 transition-colors"
-                  >
-                    <span>+</span> Add Page
-                  </button>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setAddMenuOpen(o => !o)}
+                      className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-md bg-brand/15 text-brand hover:bg-brand/25 transition-colors"
+                    >
+                      <span>+</span> Add Page
+                      <svg className={`w-3 h-3 transition-transform ${addMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" /></svg>
+                    </button>
+                    {addMenuOpen && (
+                      <>
+                        <div className="fixed inset-0 z-10" onClick={() => setAddMenuOpen(false)} />
+                        <div className={`absolute right-0 mt-1 z-20 w-52 rounded-lg border shadow-xl overflow-hidden ${isDark ? 'bg-dark-surface border-dark-border' : 'bg-white border-light-border'}`}>
+                          <button
+                            type="button"
+                            onClick={() => addSection(1)}
+                            className={`w-full text-left px-3 py-2 transition-colors ${isDark ? 'hover:bg-dark-surface2' : 'hover:bg-light-surface2'}`}
+                          >
+                            <div className={`text-xs font-semibold flex items-center gap-1.5 ${isDark ? 'text-dark-text' : 'text-light-text'}`}>
+                              <span className="text-brand">▸</span> Topic <span className="opacity-50 font-normal">(main · #)</span>
+                            </div>
+                            <div className={`text-[10px] mt-0.5 ml-4 ${isDark ? 'text-dark-hint' : 'text-light-hint'}`}>A new main section</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addSection(2)}
+                            className={`w-full text-left px-3 py-2 border-t transition-colors ${isDark ? 'border-dark-border hover:bg-dark-surface2' : 'border-light-border hover:bg-light-surface2'}`}
+                          >
+                            <div className={`text-xs font-semibold flex items-center gap-1.5 ${isDark ? 'text-dark-text' : 'text-light-text'}`}>
+                              <span className="opacity-60">↳</span> Subtopic <span className="opacity-50 font-normal">(under a topic · ##)</span>
+                            </div>
+                            <div className={`text-[10px] mt-0.5 ml-4 ${isDark ? 'text-dark-hint' : 'text-light-hint'}`}>Nested under the topic above it</div>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                {/* Section tabs (scrollable row) */}
-                <div className={`flex gap-1 px-2 py-1.5 overflow-x-auto border-b ${isDark ? 'bg-dark-bg2 border-dark-border2' : 'bg-light-surface2 border-light-border2'}`}>
-                  {pageSections.map((s, i) => (
-                    <div key={i} className="flex items-center shrink-0">
+                {/* Grouped page selector (dropdown) */}
+                {pageSections.length > 0 && (() => {
+                  // Group pages: Topic (H1) parents with Subtopic (H2) children.
+                  const groups = [];
+                  pageSections.forEach((s, i) => {
+                    if (s.level === 2 && groups.length) groups[groups.length - 1].children.push({ ...s, index: i });
+                    else groups.push({ ...s, index: i, children: [] });
+                  });
+                  const cur = pageSections[currentSection] || {};
+                  const curMarker = cur.level === 2 ? '↳' : cur.level === 1 ? '▸' : '•';
+                  const rowCls = (active, sub) => `w-full flex items-center gap-2 px-3 py-2 text-xs transition-colors ${sub ? 'pl-7 font-normal' : 'font-semibold'} ${
+                    active ? 'bg-brand text-white' : isDark ? 'text-dark-muted hover:bg-dark-surface2' : 'text-light-muted hover:bg-light-surface2'
+                  }`;
+                  const numCls = (active) => `w-5 h-5 rounded text-[9px] font-bold flex items-center justify-center shrink-0 ${
+                    active ? 'bg-white/25 text-white' : isDark ? 'bg-dark-surface2 text-dark-hint' : 'bg-light-surface3 text-light-hint'
+                  }`;
+                  const selectPage = (i) => { setCurrentSection(i); setPageMenuOpen(false); };
+                  return (
+                    <div className={`relative px-2 py-2 border-b ${isDark ? 'bg-dark-bg2 border-dark-border2' : 'bg-light-surface2 border-light-border2'}`}>
                       <button
                         type="button"
-                        onClick={() => setCurrentSection(i)}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors max-w-[140px] ${
-                          i === currentSection
-                            ? 'bg-brand text-white'
-                            : isDark ? 'text-dark-hint hover:bg-dark-surface2 hover:text-dark-muted' : 'text-light-hint hover:bg-light-surface2 hover:text-light-muted'
-                        }`}
+                        onClick={() => setPageMenuOpen(o => !o)}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md border text-xs transition-colors ${isDark ? 'bg-dark-bg border-dark-border2 text-dark-text hover:bg-dark-surface2' : 'bg-white border-light-border2 text-light-text hover:bg-light-surface2'}`}
                       >
-                        <span className={`w-4 h-4 rounded text-[9px] font-bold flex items-center justify-center shrink-0 ${
-                          i === currentSection ? 'bg-white/25 text-white' : isDark ? 'bg-dark-surface2 text-dark-hint' : 'bg-light-surface3 text-light-hint'
-                        }`}>{i + 1}</span>
-                        <span className="truncate">{s.title || `Page ${i + 1}`}</span>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="text-brand">{curMarker}</span>
+                          <span className={numCls(false)}>{currentSection + 1}</span>
+                          <span className="truncate font-semibold">{cur.title || `Page ${currentSection + 1}`}</span>
+                          <span className={`shrink-0 opacity-60 ${isDark ? 'text-dark-hint' : 'text-light-hint'}`}>· Page {currentSection + 1} of {pageSections.length}</span>
+                        </span>
+                        <svg className={`w-3.5 h-3.5 shrink-0 transition-transform ${pageMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" /></svg>
                       </button>
+                      {pageMenuOpen && (
+                        <>
+                          <div className="fixed inset-0 z-10" onClick={() => setPageMenuOpen(false)} />
+                          <div className={`absolute left-2 right-2 mt-1 z-20 max-h-64 overflow-y-auto rounded-lg border shadow-xl py-1 ${isDark ? 'bg-dark-surface border-dark-border' : 'bg-white border-light-border'}`}>
+                            {groups.map(group => (
+                              <div key={group.index}>
+                                <button type="button" onClick={() => selectPage(group.index)} className={rowCls(group.index === currentSection, false)}>
+                                  <span className={group.index === currentSection ? 'text-white/80' : 'text-brand'}>{group.level === 1 ? '▸' : '•'}</span>
+                                  <span className={numCls(group.index === currentSection)}>{group.index + 1}</span>
+                                  <span className="truncate">{group.title || `Page ${group.index + 1}`}</span>
+                                  {group.children.length > 0 && (
+                                    <span className={`ml-auto text-[10px] px-1.5 py-0.5 rounded-full ${group.index === currentSection ? 'bg-white/20 text-white' : isDark ? 'bg-dark-surface2 text-dark-hint' : 'bg-light-surface3 text-light-hint'}`}>{group.children.length}</span>
+                                  )}
+                                </button>
+                                {group.children.map(child => (
+                                  <button key={child.index} type="button" onClick={() => selectPage(child.index)} className={rowCls(child.index === currentSection, true)}>
+                                    <span className={child.index === currentSection ? 'text-white/80' : 'opacity-50'}>↳</span>
+                                    <span className={numCls(child.index === currentSection)}>{child.index + 1}</span>
+                                    <span className="truncate">{child.title || `Page ${child.index + 1}`}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
                     </div>
-                  ))}
-                </div>
+                  );
+                })()}
 
                 {/* Current section editor */}
                 {pageSections.length > 0 && (
@@ -556,8 +655,8 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
                       </div>
                     </div>
 
-                    {/* Markdown toolbar for section */}
-                    {contentType === 'markdown' && (
+                    {/* Formatting toolbar for section */}
+                    {contentType !== 'json' && (
                       <MarkdownToolbar
                         textareaRef={sectionTaRef}
                         value={sectionContent}
@@ -578,7 +677,7 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
                         key={currentSection}
                         value={sectionContent}
                         onChange={e => updateSectionContent(e.target.value)}
-                        onKeyDown={contentType === 'markdown' ? handleKeyDown : undefined}
+                        onKeyDown={contentType !== 'json' ? handleKeyDown : undefined}
                         placeholder={`## ${pageSections[currentSection]?.title || 'Section Title'}\n\nWrite this section's content here…`}
                         rows={10}
                         className={`w-full px-4 py-3 text-sm outline-none resize-y min-h-[200px] leading-relaxed font-mono ${isDark ? 'bg-dark-bg text-dark-text placeholder:text-dark-hint' : 'bg-white text-light-text placeholder:text-light-hint'}`}
@@ -636,7 +735,7 @@ export default function ItemModal({ open, onClose, onSave, item, categories, sta
 
         {/* ── Footer ── */}
         <div className={`flex items-center justify-end gap-3 px-6 py-4 border-t ${isDark ? 'border-dark-border' : 'border-light-border'}`}>
-          <button onClick={onClose} className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${isDark ? 'text-dark-muted hover:bg-dark-surface2 hover:text-dark-text' : 'text-light-muted hover:bg-light-surface2 hover:text-light-text'}`}>
+          <button onClick={requestClose} className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${isDark ? 'text-dark-muted hover:bg-dark-surface2 hover:text-dark-text' : 'text-light-muted hover:bg-light-surface2 hover:text-light-text'}`}>
             Cancel
           </button>
           <button onClick={handleSave} disabled={uploading || !title.trim()}

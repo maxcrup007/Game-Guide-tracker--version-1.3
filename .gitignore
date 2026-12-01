@@ -1,0 +1,25 @@
+# ── Python ──────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ── Local database (production uses Postgres/Neon via DATABASE_URL) ──
+tracker.db
+*.sqlite3
+
+# ── User uploads (served from the DB in production) ──
+uploads/
+
+# ── Node / frontend build ──
+node_modules/
+frontend/node_modules/
+
+# ── Secrets ──
+.env
+*.env
+
+# ── OS / editor cruft ──
+.DS_Store
+Thumbs.db
